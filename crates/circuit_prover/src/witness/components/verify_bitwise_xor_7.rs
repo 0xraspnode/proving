@@ -4,12 +4,15 @@ use crate::circuit_air::components::verify_bitwise_xor_7::{
 };
 use crate::witness::components::prelude::*;
 
+/// Bits of each XOR operand: the table has 2^(2 * N_BITS) = 2^LOG_SIZE rows.
+const N_BITS: u32 = LOG_SIZE / 2;
+const _: () = assert!(N_BITS == 7 && 2 * N_BITS == LOG_SIZE);
+
 pub type InputType = [M31; 3];
 pub type PackedInputType = [PackedM31; 3];
 
 pub struct ClaimGenerator {
     pub mults: [AtomicMultiplicityColumn; 1],
-    input_to_row: HashMap<[M31; 3], usize>,
     preprocessed_trace: Arc<PreProcessedTrace>,
 }
 
@@ -22,11 +25,9 @@ impl ClaimGenerator {
             PreProcessedColumnId { id: "bitwise_xor_7_2".to_owned() },
         ];
 
-        Self {
-            mults,
-            input_to_row: make_input_to_row(&preprocessed_trace, column_ids),
-            preprocessed_trace,
-        }
+        assert_bitwise_xor_table_layout(&preprocessed_trace, N_BITS, &column_ids);
+
+        Self { mults, preprocessed_trace }
     }
 
     pub fn write_trace(
@@ -40,8 +41,11 @@ impl ClaimGenerator {
     }
 
     pub fn add_input(&self, input: &InputType, relation_index: usize) {
-        self.mults[relation_index]
-            .increase_at((*self.input_to_row.get(input).unwrap()).try_into().unwrap());
+        // In bounds of the column, which `increase_at` does not check: a row is below
+        // 2^(2 * N_BITS) = 2^LOG_SIZE.
+        let row = bitwise_xor_row(N_BITS, input)
+            .unwrap_or_else(|| panic!("{input:?} is not a row of the bitwise_xor_7 table"));
+        self.mults[relation_index].increase_at(row);
     }
 
     pub fn add_packed_inputs(&self, packed_inputs: &[PackedInputType], relation_index: usize) {

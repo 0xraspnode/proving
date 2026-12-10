@@ -121,6 +121,51 @@ pub fn make_input_to_row<const N: usize>(
     result
 }
 
+/// The row of `input` in the `bitwise_xor_{n_bits}` table, or `None` if `input` is not a row of
+/// that table.
+///
+/// Row `r` of the table holds `[r >> n_bits, r & (2^n_bits - 1), (r >> n_bits) ^ (r & (2^n_bits -
+/// 1))]` for `r` in `0..2^(2 * n_bits)` (`circuit_common::preprocessed`'s `xor_table_columns`), so
+/// `[a, b, c]` is a row exactly when `a < 2^n_bits`, `b < 2^n_bits` and `c == a ^ b`, and it is row
+/// `(a << n_bits) | b`. This is the row `make_input_to_row` maps it to, found without hashing. A
+/// `Some` row is always below `2^(2 * n_bits)`, the table's size.
+/// [`assert_bitwise_xor_table_layout`] checks the layout against the preprocessed trace.
+#[inline(always)]
+pub fn bitwise_xor_row(n_bits: u32, input: &[M31; 3]) -> Option<u32> {
+    let [M31(a), M31(b), M31(c)] = *input;
+    let bound = 1 << n_bits;
+    (a < bound && b < bound && c == a ^ b).then_some((a << n_bits) | b)
+}
+
+/// Panics unless the columns `column_ids` of `preprocessed_trace` are the `bitwise_xor_{n_bits}`
+/// table that [`bitwise_xor_row`] indexes: `2^(2 * n_bits)` rows, row `r` being the triple that
+/// [`bitwise_xor_row`] maps to `r`.
+pub fn assert_bitwise_xor_table_layout(
+    preprocessed_trace: &PreProcessedTrace,
+    n_bits: u32,
+    column_ids: &[PreProcessedColumnId; 3],
+) {
+    let columns = column_ids.each_ref().map(|id| preprocessed_trace.get_column(id).as_slice());
+    assert_bitwise_xor_columns_layout(n_bits, columns);
+}
+
+/// [`assert_bitwise_xor_table_layout`] on the table's three columns.
+pub fn assert_bitwise_xor_columns_layout(n_bits: u32, columns: [&[usize]; 3]) {
+    let n_rows = 1_usize << (2 * n_bits);
+    assert!(
+        columns.iter().all(|column| column.len() == n_rows),
+        "the bitwise_xor_{n_bits} columns do not all have {n_rows} rows"
+    );
+    for row in 0..n_rows {
+        let input = columns.map(|column| M31::from(column[row]));
+        assert_eq!(
+            bitwise_xor_row(n_bits, &input),
+            Some(row as u32),
+            "row {row} of the bitwise_xor_{n_bits} table is not where it is indexed"
+        );
+    }
+}
+
 pub fn pack_preprocessed_column(column: &[usize]) -> Vec<PackedM31> {
     let values: Vec<M31> = column.par_iter().map(|&v| M31::from(v)).collect();
     pack_values(&values)
