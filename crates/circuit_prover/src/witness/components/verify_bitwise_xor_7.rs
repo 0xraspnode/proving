@@ -12,13 +12,13 @@ pub type InputType = [M31; 3];
 pub type PackedInputType = [PackedM31; 3];
 
 pub struct ClaimGenerator {
-    pub mults: [AtomicMultiplicityColumn; 1],
+    pub mults: [MultiplicityCounts; 1],
     preprocessed_trace: Arc<PreProcessedTrace>,
 }
 
 impl ClaimGenerator {
     pub fn new(preprocessed_trace: Arc<PreProcessedTrace>) -> Self {
-        let mults = from_fn(|_| AtomicMultiplicityColumn::new(1 << LOG_SIZE));
+        let mults = from_fn(|_| MultiplicityCounts::new(1 << LOG_SIZE));
         let column_ids = [
             PreProcessedColumnId { id: "bitwise_xor_7_0".to_owned() },
             PreProcessedColumnId { id: "bitwise_xor_7_1".to_owned() },
@@ -41,19 +41,18 @@ impl ClaimGenerator {
     }
 
     pub fn add_input(&self, input: &InputType, relation_index: usize) {
-        // In bounds of the column, which `increase_at` does not check: a row is below
-        // 2^(2 * N_BITS) = 2^LOG_SIZE.
-        let row = bitwise_xor_row(N_BITS, input)
-            .unwrap_or_else(|| panic!("{input:?} is not a row of the bitwise_xor_7 table"));
-        self.mults[relation_index].increase_at(row);
+        self.mults[relation_index].increase_at(Self::row(input));
     }
 
     pub fn add_packed_inputs(&self, packed_inputs: &[PackedInputType], relation_index: usize) {
-        packed_inputs.into_par_iter().for_each(|packed_input| {
-            packed_input.unpack().into_iter().for_each(|input| {
-                self.add_input(&input, relation_index);
-            });
-        });
+        self.mults[relation_index].add_packed_inputs(packed_inputs, Self::row);
+    }
+
+    /// The row of `input` in the table. Panics if `input` is not a row of it.
+    fn row(input: &InputType) -> u32 {
+        // A row is below 2^(2 * N_BITS) = 2^LOG_SIZE, the length of each multiplicity column.
+        bitwise_xor_row(N_BITS, input)
+            .unwrap_or_else(|| panic!("{input:?} is not a row of the bitwise_xor_7 table"))
     }
 }
 

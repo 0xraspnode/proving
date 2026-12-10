@@ -197,7 +197,7 @@ fn counted_through_the_map(
     counts
 }
 
-fn as_counts(column: AtomicMultiplicityColumn) -> Vec<u32> {
+fn as_counts(column: MultiplicityCounts) -> Vec<u32> {
     column
         .into_simd_vec()
         .iter()
@@ -212,26 +212,40 @@ fn test_inputs_added_in_parallel_count_as_through_the_map() {
     macro_rules! check {
         ($component:ident, $n_bits:expr, $relations:expr) => {{
             let map = input_to_row(&trace, $n_bits);
-            let generator = $component::ClaimGenerator::new(trace.clone());
             let inputs: Vec<_> = (0..$relations)
                 .map(|relation| packed_inputs($n_bits, n_packed, 1000 * $n_bits + relation))
                 .collect();
-            // Each relation's inputs from many threads (`add_packed_inputs` is a rayon loop),
-            // both relations at once.
-            rayon::scope(|scope| {
-                for (relation, relation_inputs) in inputs.iter().enumerate() {
-                    let generator = &generator;
-                    scope.spawn(move |_| generator.add_packed_inputs(relation_inputs, relation));
+            // In pools of one thread to sixteen: the counts do not depend on how many threads
+            // count, nor on how they split the inputs.
+            for n_threads in [1, 2, 4, 16] {
+                let generator = $component::ClaimGenerator::new(trace.clone());
+                let pool = rayon::ThreadPoolBuilder::new()
+                    .num_threads(n_threads)
+                    .build()
+                    .expect("a thread pool");
+                // Each relation's inputs from many threads (`add_packed_inputs` is a rayon
+                // loop), both relations at once.
+                pool.scope(|scope| {
+                    for (relation, relation_inputs) in inputs.iter().enumerate() {
+                        let generator = &generator;
+                        scope
+                            .spawn(move |_| generator.add_packed_inputs(relation_inputs, relation));
+                    }
+                });
+                for (relation, column) in generator.mults.into_iter().enumerate() {
+                    let counts = as_counts(column);
+                    let expected =
+                        counted_through_the_map(&map, &inputs[relation], 1 << (2 * $n_bits));
+                    assert_eq!(
+                        counts, expected,
+                        "bitwise_xor_{} relation {relation}, {n_threads} threads",
+                        $n_bits
+                    );
+                    assert_eq!(
+                        counts.iter().map(|count| u64::from(*count)).sum::<u64>(),
+                        (n_packed * N_LANES) as u64
+                    );
                 }
-            });
-            for (relation, column) in generator.mults.into_iter().enumerate() {
-                let counts = as_counts(column);
-                let expected = counted_through_the_map(&map, &inputs[relation], 1 << (2 * $n_bits));
-                assert_eq!(counts, expected, "bitwise_xor_{} relation {relation}", $n_bits);
-                assert_eq!(
-                    counts.iter().map(|count| u64::from(*count)).sum::<u64>(),
-                    (n_packed * N_LANES) as u64
-                );
             }
         }};
     }

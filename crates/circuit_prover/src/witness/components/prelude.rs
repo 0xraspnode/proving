@@ -45,6 +45,7 @@ pub use stwo_cairo_prover::witness::utils::{AtomicMultiplicityColumn, Enabler};
 pub use stwo_constraint_framework::preprocessed_columns::PreProcessedColumnId;
 pub use stwo_constraint_framework::{LogupTraceGenerator, Relation};
 
+pub use crate::witness::multiplicity_counts::MultiplicityCounts;
 pub use crate::witness::utils::pack_values;
 
 const NUM_INPUT_WORDS_G: usize = 6;
