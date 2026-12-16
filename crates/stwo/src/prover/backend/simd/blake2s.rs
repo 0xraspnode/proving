@@ -196,122 +196,46 @@ fn rotate<const N: u32>(x: u32x16) -> u32x16 {
     (x >> N) | (x << (u32::BITS - N))
 }
 
+/// The BLAKE2s mixing function G (RFC 7693, section 3.1) on the working vector entries `a`, `b`,
+/// `c` and `d`, with the message words `x` and `y`.
+#[inline(always)]
+fn mix(v: &mut [u32x16; 16], a: usize, b: usize, c: usize, d: usize, x: u32x16, y: u32x16) {
+    v[a] += x;
+    v[a] += v[b];
+    v[d] ^= v[a];
+    v[d] = rotate::<16>(v[d]);
+    v[c] += v[d];
+    v[b] ^= v[c];
+    v[b] = rotate::<12>(v[b]);
+    v[a] += y;
+    v[a] += v[b];
+    v[d] ^= v[a];
+    v[d] = rotate::<8>(v[d]);
+    v[c] += v[d];
+    v[b] ^= v[c];
+    v[b] = rotate::<7>(v[b]);
+}
+
+/// One BLAKE2s round: the four column mixes, then the four diagonal mixes.
+///
+/// The mixes of a half-round act on disjoint entries of `v`, so their order does not change the
+/// result. They are written one after the other, not interleaved statement by statement: one mix
+/// keeps four entries live, which fits the registers of a target where a `u32x16` takes two of
+/// them (AVX2), while four interleaved mixes keep all sixteen live and are compiled to code that
+/// moves them to and from the stack between statements.
 // `inline(always)` can cause code parsing errors for wasm: "locals exceed maximum".
 #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
 pub fn round(v: &mut [u32x16; 16], m: [u32x16; 16], r: usize) {
-    v[0] += m[SIGMA[r][0] as usize];
-    v[1] += m[SIGMA[r][2] as usize];
-    v[2] += m[SIGMA[r][4] as usize];
-    v[3] += m[SIGMA[r][6] as usize];
-    v[0] += v[4];
-    v[1] += v[5];
-    v[2] += v[6];
-    v[3] += v[7];
-    v[12] ^= v[0];
-    v[13] ^= v[1];
-    v[14] ^= v[2];
-    v[15] ^= v[3];
-    v[12] = rotate::<16>(v[12]);
-    v[13] = rotate::<16>(v[13]);
-    v[14] = rotate::<16>(v[14]);
-    v[15] = rotate::<16>(v[15]);
-    v[8] += v[12];
-    v[9] += v[13];
-    v[10] += v[14];
-    v[11] += v[15];
-    v[4] ^= v[8];
-    v[5] ^= v[9];
-    v[6] ^= v[10];
-    v[7] ^= v[11];
-    v[4] = rotate::<12>(v[4]);
-    v[5] = rotate::<12>(v[5]);
-    v[6] = rotate::<12>(v[6]);
-    v[7] = rotate::<12>(v[7]);
-    v[0] += m[SIGMA[r][1] as usize];
-    v[1] += m[SIGMA[r][3] as usize];
-    v[2] += m[SIGMA[r][5] as usize];
-    v[3] += m[SIGMA[r][7] as usize];
-    v[0] += v[4];
-    v[1] += v[5];
-    v[2] += v[6];
-    v[3] += v[7];
-    v[12] ^= v[0];
-    v[13] ^= v[1];
-    v[14] ^= v[2];
-    v[15] ^= v[3];
-    v[12] = rotate::<8>(v[12]);
-    v[13] = rotate::<8>(v[13]);
-    v[14] = rotate::<8>(v[14]);
-    v[15] = rotate::<8>(v[15]);
-    v[8] += v[12];
-    v[9] += v[13];
-    v[10] += v[14];
-    v[11] += v[15];
-    v[4] ^= v[8];
-    v[5] ^= v[9];
-    v[6] ^= v[10];
-    v[7] ^= v[11];
-    v[4] = rotate::<7>(v[4]);
-    v[5] = rotate::<7>(v[5]);
-    v[6] = rotate::<7>(v[6]);
-    v[7] = rotate::<7>(v[7]);
+    let sigma = &SIGMA[r];
+    mix(v, 0, 4, 8, 12, m[sigma[0] as usize], m[sigma[1] as usize]);
+    mix(v, 1, 5, 9, 13, m[sigma[2] as usize], m[sigma[3] as usize]);
+    mix(v, 2, 6, 10, 14, m[sigma[4] as usize], m[sigma[5] as usize]);
+    mix(v, 3, 7, 11, 15, m[sigma[6] as usize], m[sigma[7] as usize]);
 
-    v[0] += m[SIGMA[r][8] as usize];
-    v[1] += m[SIGMA[r][10] as usize];
-    v[2] += m[SIGMA[r][12] as usize];
-    v[3] += m[SIGMA[r][14] as usize];
-    v[0] += v[5];
-    v[1] += v[6];
-    v[2] += v[7];
-    v[3] += v[4];
-    v[15] ^= v[0];
-    v[12] ^= v[1];
-    v[13] ^= v[2];
-    v[14] ^= v[3];
-    v[15] = rotate::<16>(v[15]);
-    v[12] = rotate::<16>(v[12]);
-    v[13] = rotate::<16>(v[13]);
-    v[14] = rotate::<16>(v[14]);
-    v[10] += v[15];
-    v[11] += v[12];
-    v[8] += v[13];
-    v[9] += v[14];
-    v[5] ^= v[10];
-    v[6] ^= v[11];
-    v[7] ^= v[8];
-    v[4] ^= v[9];
-    v[5] = rotate::<12>(v[5]);
-    v[6] = rotate::<12>(v[6]);
-    v[7] = rotate::<12>(v[7]);
-    v[4] = rotate::<12>(v[4]);
-    v[0] += m[SIGMA[r][9] as usize];
-    v[1] += m[SIGMA[r][11] as usize];
-    v[2] += m[SIGMA[r][13] as usize];
-    v[3] += m[SIGMA[r][15] as usize];
-    v[0] += v[5];
-    v[1] += v[6];
-    v[2] += v[7];
-    v[3] += v[4];
-    v[15] ^= v[0];
-    v[12] ^= v[1];
-    v[13] ^= v[2];
-    v[14] ^= v[3];
-    v[15] = rotate::<8>(v[15]);
-    v[12] = rotate::<8>(v[12]);
-    v[13] = rotate::<8>(v[13]);
-    v[14] = rotate::<8>(v[14]);
-    v[10] += v[15];
-    v[11] += v[12];
-    v[8] += v[13];
-    v[9] += v[14];
-    v[5] ^= v[10];
-    v[6] ^= v[11];
-    v[7] ^= v[8];
-    v[4] ^= v[9];
-    v[5] = rotate::<7>(v[5]);
-    v[6] = rotate::<7>(v[6]);
-    v[7] = rotate::<7>(v[7]);
-    v[4] = rotate::<7>(v[4]);
+    mix(v, 0, 5, 10, 15, m[sigma[8] as usize], m[sigma[9] as usize]);
+    mix(v, 1, 6, 11, 12, m[sigma[10] as usize], m[sigma[11] as usize]);
+    mix(v, 2, 7, 8, 13, m[sigma[12] as usize], m[sigma[13] as usize]);
+    mix(v, 3, 4, 9, 14, m[sigma[14] as usize], m[sigma[15] as usize]);
 }
 
 /// Transposes input chunks (16 chunks of 16 `u32`s each), to get 16 `u32x16`, each
@@ -417,7 +341,7 @@ mod tests {
     use rand::rngs::SmallRng;
     use rand::{Rng, SeedableRng};
 
-    use super::{compress16, hash_16, transpose_msgs, untranspose_states};
+    use super::{SIGMA, compress16, hash_16, rotate, round, transpose_msgs, untranspose_states};
     use crate::core::vcs::blake2_hash::Blake2sHasher;
     use crate::prover::backend::simd::blake2s_ref::compress;
 
@@ -476,6 +400,260 @@ mod tests {
 
         let res: [[u8; 32]; 16] = unsafe { transmute(untranspose_states(res)) };
         assert_eq!(res, expected);
+    }
+
+    /// The inputs of one `compress16` call: `h_vecs`, `msg_vecs`, `count_low`, `count_high`,
+    /// `lastblock` and `lastnode`.
+    type Compress16Inputs = ([u32x16; 8], [u32x16; 16], u32x16, u32x16, u32x16, u32x16);
+
+    fn random_inputs(rng: &mut SmallRng) -> Compress16Inputs {
+        let mut vector = || u32x16::from_array(rng.random::<[u32; 16]>());
+        (
+            array::from_fn(|_| vector()),
+            array::from_fn(|_| vector()),
+            vector(),
+            vector(),
+            vector(),
+            vector(),
+        )
+    }
+
+    /// `compress16` lane by lane with the scalar compression of `blake2s_ref`.
+    fn compress16_by_lane(inputs: &Compress16Inputs) -> [u32x16; 8] {
+        let (h_vecs, msg_vecs, count_low, count_high, lastblock, lastnode) = inputs;
+        let digests: [[u32; 8]; 16] = array::from_fn(|lane| {
+            compress(
+                array::from_fn(|word| h_vecs[word][lane]),
+                array::from_fn(|word| msg_vecs[word][lane]),
+                count_low[lane],
+                count_high[lane],
+                lastblock[lane],
+                lastnode[lane],
+            )
+        });
+        array::from_fn(|word| u32x16::from_array(array::from_fn(|lane| digests[lane][word])))
+    }
+
+    #[test]
+    fn compress16_equals_the_scalar_compression_on_random_inputs() {
+        let mut rng = SmallRng::seed_from_u64(0x008);
+        for _ in 0..2000 {
+            let inputs = random_inputs(&mut rng);
+            let (h_vecs, msg_vecs, count_low, count_high, lastblock, lastnode) = inputs;
+
+            let res = compress16(h_vecs, msg_vecs, count_low, count_high, lastblock, lastnode);
+
+            assert_eq!(res, compress16_by_lane(&inputs));
+        }
+    }
+
+    #[test]
+    fn compress16_equals_the_scalar_compression_on_boundary_words() {
+        for word in [0, 1, 64, 0x7FFF_FFFF, 0x8000_0000, 0x8000_0001, u32::MAX] {
+            for flag in [0, u32::MAX] {
+                let inputs: Compress16Inputs = (
+                    [u32x16::splat(word); 8],
+                    [u32x16::splat(!word); 16],
+                    u32x16::splat(word),
+                    u32x16::splat(0),
+                    u32x16::splat(flag),
+                    u32x16::splat(0),
+                );
+                let (h_vecs, msg_vecs, count_low, count_high, lastblock, lastnode) = inputs;
+
+                let res = compress16(h_vecs, msg_vecs, count_low, count_high, lastblock, lastnode);
+
+                assert_eq!(res, compress16_by_lane(&inputs));
+            }
+        }
+    }
+
+    #[test]
+    fn compress16_lanes_are_independent() {
+        let mut rng = SmallRng::seed_from_u64(0x1a7e);
+        for lane in 0..16 {
+            let inputs = random_inputs(&mut rng);
+            let (h_vecs, msg_vecs, count_low, count_high, lastblock, lastnode) = inputs;
+            let res = compress16(h_vecs, msg_vecs, count_low, count_high, lastblock, lastnode);
+
+            // Change every input of one lane.
+            let (mut h_vecs, mut msg_vecs, mut count_low, mut lastblock) =
+                (h_vecs, msg_vecs, count_low, lastblock);
+            for vector in h_vecs.iter_mut().chain(msg_vecs.iter_mut()) {
+                vector[lane] ^= rng.random::<u32>() | 1;
+            }
+            count_low[lane] ^= 64;
+            lastblock[lane] ^= u32::MAX;
+            let changed = compress16(h_vecs, msg_vecs, count_low, count_high, lastblock, lastnode);
+
+            for word in 0..8 {
+                for other_lane in (0..16).filter(|other_lane| *other_lane != lane) {
+                    assert_eq!(changed[word][other_lane], res[word][other_lane]);
+                }
+            }
+            let changed_lane: [u32; 8] = array::from_fn(|word| changed[word][lane]);
+            let expected_lane: [u32; 8] = array::from_fn(|word| {
+                compress16_by_lane(&(h_vecs, msg_vecs, count_low, count_high, lastblock, lastnode))
+                    [word][lane]
+            });
+            assert_eq!(changed_lane, expected_lane);
+        }
+    }
+
+    #[test]
+    fn round_equals_the_round_with_interleaved_mixes() {
+        let mut rng = SmallRng::seed_from_u64(0x70d);
+        for r in 0..10 {
+            for _ in 0..200 {
+                let mut v: [u32x16; 16] =
+                    array::from_fn(|_| u32x16::from_array(rng.random::<[u32; 16]>()));
+                let m: [u32x16; 16] =
+                    array::from_fn(|_| u32x16::from_array(rng.random::<[u32; 16]>()));
+                let mut expected = v;
+                round_with_interleaved_mixes(&mut expected, m, r);
+
+                round(&mut v, m, r);
+
+                assert_eq!(v, expected);
+            }
+        }
+    }
+
+    /// The round as it was written before the mixes were taken one at a time: the four mixes of
+    /// a half-round interleaved statement by statement. Kept as the reference `round` is tested
+    /// against.
+    fn round_with_interleaved_mixes(v: &mut [u32x16; 16], m: [u32x16; 16], r: usize) {
+        v[0] += m[SIGMA[r][0] as usize];
+        v[1] += m[SIGMA[r][2] as usize];
+        v[2] += m[SIGMA[r][4] as usize];
+        v[3] += m[SIGMA[r][6] as usize];
+        v[0] += v[4];
+        v[1] += v[5];
+        v[2] += v[6];
+        v[3] += v[7];
+        v[12] ^= v[0];
+        v[13] ^= v[1];
+        v[14] ^= v[2];
+        v[15] ^= v[3];
+        v[12] = rotate::<16>(v[12]);
+        v[13] = rotate::<16>(v[13]);
+        v[14] = rotate::<16>(v[14]);
+        v[15] = rotate::<16>(v[15]);
+        v[8] += v[12];
+        v[9] += v[13];
+        v[10] += v[14];
+        v[11] += v[15];
+        v[4] ^= v[8];
+        v[5] ^= v[9];
+        v[6] ^= v[10];
+        v[7] ^= v[11];
+        v[4] = rotate::<12>(v[4]);
+        v[5] = rotate::<12>(v[5]);
+        v[6] = rotate::<12>(v[6]);
+        v[7] = rotate::<12>(v[7]);
+        v[0] += m[SIGMA[r][1] as usize];
+        v[1] += m[SIGMA[r][3] as usize];
+        v[2] += m[SIGMA[r][5] as usize];
+        v[3] += m[SIGMA[r][7] as usize];
+        v[0] += v[4];
+        v[1] += v[5];
+        v[2] += v[6];
+        v[3] += v[7];
+        v[12] ^= v[0];
+        v[13] ^= v[1];
+        v[14] ^= v[2];
+        v[15] ^= v[3];
+        v[12] = rotate::<8>(v[12]);
+        v[13] = rotate::<8>(v[13]);
+        v[14] = rotate::<8>(v[14]);
+        v[15] = rotate::<8>(v[15]);
+        v[8] += v[12];
+        v[9] += v[13];
+        v[10] += v[14];
+        v[11] += v[15];
+        v[4] ^= v[8];
+        v[5] ^= v[9];
+        v[6] ^= v[10];
+        v[7] ^= v[11];
+        v[4] = rotate::<7>(v[4]);
+        v[5] = rotate::<7>(v[5]);
+        v[6] = rotate::<7>(v[6]);
+        v[7] = rotate::<7>(v[7]);
+
+        v[0] += m[SIGMA[r][8] as usize];
+        v[1] += m[SIGMA[r][10] as usize];
+        v[2] += m[SIGMA[r][12] as usize];
+        v[3] += m[SIGMA[r][14] as usize];
+        v[0] += v[5];
+        v[1] += v[6];
+        v[2] += v[7];
+        v[3] += v[4];
+        v[15] ^= v[0];
+        v[12] ^= v[1];
+        v[13] ^= v[2];
+        v[14] ^= v[3];
+        v[15] = rotate::<16>(v[15]);
+        v[12] = rotate::<16>(v[12]);
+        v[13] = rotate::<16>(v[13]);
+        v[14] = rotate::<16>(v[14]);
+        v[10] += v[15];
+        v[11] += v[12];
+        v[8] += v[13];
+        v[9] += v[14];
+        v[5] ^= v[10];
+        v[6] ^= v[11];
+        v[7] ^= v[8];
+        v[4] ^= v[9];
+        v[5] = rotate::<12>(v[5]);
+        v[6] = rotate::<12>(v[6]);
+        v[7] = rotate::<12>(v[7]);
+        v[4] = rotate::<12>(v[4]);
+        v[0] += m[SIGMA[r][9] as usize];
+        v[1] += m[SIGMA[r][11] as usize];
+        v[2] += m[SIGMA[r][13] as usize];
+        v[3] += m[SIGMA[r][15] as usize];
+        v[0] += v[5];
+        v[1] += v[6];
+        v[2] += v[7];
+        v[3] += v[4];
+        v[15] ^= v[0];
+        v[12] ^= v[1];
+        v[13] ^= v[2];
+        v[14] ^= v[3];
+        v[15] = rotate::<8>(v[15]);
+        v[12] = rotate::<8>(v[12]);
+        v[13] = rotate::<8>(v[13]);
+        v[14] = rotate::<8>(v[14]);
+        v[10] += v[15];
+        v[11] += v[12];
+        v[8] += v[13];
+        v[9] += v[14];
+        v[5] ^= v[10];
+        v[6] ^= v[11];
+        v[7] ^= v[8];
+        v[4] ^= v[9];
+        v[5] = rotate::<7>(v[5]);
+        v[6] = rotate::<7>(v[6]);
+        v[7] = rotate::<7>(v[7]);
+        v[4] = rotate::<7>(v[4]);
+    }
+
+    #[test]
+    fn hash_16_of_abc_is_the_rfc_7693_digest() {
+        // RFC 7693, appendix B: BLAKE2s-256("abc").
+        let expected: [u8; 32] = [
+            0x50, 0x8C, 0x5E, 0x8C, 0x32, 0x7C, 0x14, 0xE2, 0xE1, 0xA7, 0x2B, 0xA3, 0x4E, 0xEB,
+            0x45, 0x2F, 0x37, 0x45, 0x8B, 0x20, 0x9E, 0xD6, 0x3A, 0x29, 0x4D, 0x99, 0x9B, 0x4C,
+            0x86, 0x67, 0x59, 0x82,
+        ];
+        let mut msg_vecs = [u32x16::splat(0); 16];
+        msg_vecs[0] = u32x16::splat(u32::from_le_bytes(*b"abc\0"));
+
+        let res = hash_16(msg_vecs, 3);
+
+        let digests: [Vec<u8>; 16] =
+            array::from_fn(|lane| res.iter().flat_map(|word| word[lane].to_le_bytes()).collect());
+        assert_eq!(digests, array::from_fn(|_| expected.to_vec()));
     }
 
     /// Transposes states, from 8 packed words, to get 16 results, each of size 32B.
